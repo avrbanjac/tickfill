@@ -56,7 +56,7 @@ Anyone who has the link can read your calendar, so the script keeps it in the Ke
 
 What counts as a meeting:
 
-- Timed events shown as Busy or Tentative. Tentative is included because invitations you never answered (often the daily standup) are stored that way. Set `outlook.count_shown_as` to `["busy"]` to leave them out.
+- Timed events shown as Busy or Tentative. Tentative is included because invitations you never answered (often the daily standup) are stored that way. Set `outlook.count_shown_as` to `["busy"]` to leave them out, and name the ones you do attend in `outlook.always_count_titles`, for example `["daily scrum"]`.
 - Not counted: all-day events, events shown as Free or Out of office, cancelled ones, and titles containing a word from `outlook.ignore_titles` (default `lunch`, `focus time`).
 - Overlapping meetings are counted once. The day's total is rounded to a quarter hour. It is not capped: 9 hours of meetings are booked as 9 hours.
 
@@ -124,6 +124,7 @@ The example below shows the default values, except `calendars`, `absent_days` an
 | `other_work.hours_per_day` | `0` | Hours of other work on every day, also on days with tickets. `0` switches it off. |
 | `other_work.notes` | `"Support, tickets, docs"` | Text for the Tick notes of other work. |
 | `outlook.count_shown_as` | `["busy", "tentative"]` | Which "Show as" values in Outlook count as a meeting. Use `["busy"]` to leave out invitations you never answered. Other values are `free`, `oof` (out of office) and `workingelsewhere`. |
+| `outlook.always_count_titles` | `[]` | A meeting whose title contains one of these words counts even when it is shown as Tentative (not when shown as Free or Out of office). Use it with `"count_shown_as": ["busy"]` to count only the tentative meetings you name, for example `["daily scrum"]`. Case does not matter. |
 | `outlook.ignore_titles` | `["lunch", "focus time"]` | A meeting whose title contains one of these words is not counted. Case does not matter. |
 | `outlook.enabled` | set by setup | `false` switches Outlook meetings off without removing the link. |
 | `calendars.holidays` | set by setup | Name of the bank holiday calendar for your country. `null` switches it off. |
@@ -146,6 +147,12 @@ Do not count the weekly social and anything called "hold":
 
 ```json
 "outlook": {"ignore_titles": ["lunch", "focus time", "social", "hold"]}
+```
+
+Count only accepted meetings, plus the daily standup you never answered:
+
+```json
+"outlook": {"count_shown_as": ["busy"], "always_count_titles": ["daily scrum"]}
 ```
 
 Count tickets in testing as light work too:

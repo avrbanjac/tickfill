@@ -38,7 +38,7 @@ DEFAULTS = {
     "absent_days": [],
     "other_work": {"split": {"maintenance": 0.5, "roadmap": 0.5},
                    "empty_days": True, "hours_per_day": 0, "notes": "Support, tickets, docs"},
-    "outlook": {"configured": False, "enabled": False, "count_shown_as": ["busy", "tentative"],
+    "outlook": {"configured": False, "enabled": False, "count_shown_as": ["busy", "tentative"], "always_count_titles": [],
                 "ignore_titles": ["lunch", "focus time"]},
     "calendars": {"configured": False, "space_key": None,
                   "holidays": None, "leave": None},
@@ -429,6 +429,7 @@ def outlook_meetings(text, start, end, cfg):
     o = cfg["outlook"]
     ignore = [x.lower() for x in o["ignore_titles"]]
     counted = {x.upper().replace(" ", "") for x in o["count_shown_as"]}
+    always = [x.lower() for x in o["always_count_titles"]]
     events = list(ics_events(text))
     moved = set()
     for e in events:
@@ -444,7 +445,7 @@ def outlook_meetings(text, start, end, cfg):
         title = (e["SUMMARY"][0][1] if e["SUMMARY"] else "").replace(chr(92), "").strip()
         busy = e["X-MICROSOFT-CDO-BUSYSTATUS"][0][1].upper() if e["X-MICROSOFT-CDO-BUSYSTATUS"] else "BUSY"
         low = title.lower()
-        if (all_day or busy not in counted
+        if (all_day or (busy not in counted and (busy in ("FREE", "OOF") or not any(x in low for x in always)))
                 or (e["STATUS"] and e["STATUS"][0][1].upper() == "CANCELLED")
                 or low.startswith(("canceled", "cancelled")) or any(x in low for x in ignore)):
             continue
