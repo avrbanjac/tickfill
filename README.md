@@ -15,6 +15,7 @@ For every working day that has 0 hours in Tick:
   2. a bug, or a ticket without a parent, goes to the maintenance task;
   3. a ticket whose parent key appears in a Tick task name (`EPIC-12 …`) goes to that task;
   4. any other parent goes to the roadmap task, or to whatever you pick for it.
+- **Other work** (support, writing tickets, docs): a day without any active ticket is split over the tasks in `other_work.split`, by default half maintenance and half roadmap. You can also reserve a fixed number of hours for it every day.
 - **Bank holidays and your leave** are read from the Confluence team calendars and booked as 8 h on the absence task.
 
 Each day adds up to exactly 8 hours, in quarter hours. Days that already have time in Tick are never touched.
@@ -72,16 +73,86 @@ python3 tickfill.py --undo ~/.config/tickfill/applied-<timestamp>.json
 
 Try one day first (`--from D --to D --apply`) and look at it in the Tick timecard.
 
-## Things to adjust in the config
+## Config
 
-- `outlook.count_tentative`, `outlook.ignore_titles`: which Outlook events count as meetings.
-- `status_weights`: which Jira statuses count as work, and how much.
-- `stale_after_working_days`: a ticket left In Progress stops counting after this many working days.
-- `task_map`: your saved parent → Tick task choices.
-- `absent_days`: extra days off that are not in a calendar.
-- `calendars.holidays`: the name of the bank holiday calendar for your country, for example `"Bank Holidays Spain"`. `calendars.leave`: the calendar your vacation is entered in. Set either to `null` to switch it off.
+The config is one JSON file: `~/.config/tickfill/config.json`. Setup writes it; after that you can change it in two ways.
+
+- **Ask again:** `python3 tickfill.py --reconfigure` goes through every setup question with your current answer preselected. `--remap KEY` asks again for one parent or ticket.
+- **Edit the file:** open it in any editor, change a value and save. The next run uses it; there is nothing to restart.
+
+```
+open -e ~/.config/tickfill/config.json     # open in TextEdit
+python3 tickfill.py                        # preview with the new values, writes nothing
+```
+
+A few rules for editing:
+
+- It must stay valid JSON: double quotes, no comma after the last item, `true` / `false` / `null` in lower case. If the file is broken the script stops with a JSON error that names the line.
+- You only need the keys you want to change. A key you leave out gets its default.
+- Changing the config never changes entries that are already in Tick. It only affects days that are still empty.
+- Tokens and the Outlook link are not in this file (they are in the Keychain), so the file is safe to show to a colleague.
+
+### Settings you are likely to change
+
+```json
+{
+  "hours_per_day": 8,
+  "status_weights": {"in progress": 1.0, "in review": 0.3},
+  "stale_after_working_days": 10,
+  "other_work": {
+    "split": {"maintenance": 0.5, "roadmap": 0.5},
+    "empty_days": true,
+    "hours_per_day": 0,
+    "notes": "Support, tickets, docs"
+  },
+  "outlook": {"count_tentative": true, "ignore_titles": ["lunch", "focus time"]},
+  "calendars": {"holidays": "Bank Holidays Spain", "leave": "Team leave"},
+  "absent_days": ["2026-12-24", "2026-12-28..2026-12-30"],
+  "task_map": {"EPIC-12": 12345678}
+}
+```
+
+| Key | What it does |
+|---|---|
+| `hours_per_day` | Hours every day adds up to. |
+| `status_weights` | Which Jira statuses count as work, and how much. `"in review": 0.3` means a ticket in review gets 30% of the share of one in progress. Status names in lower case. |
+| `stale_after_working_days` | A ticket left In Progress stops counting after this many working days. |
+| `other_work.split` | Where time that is neither tickets nor meetings goes, as shares. A key is `meetings`, `maintenance`, `roadmap` or a Tick task id. The shares do not have to add up to 1; `{"maintenance": 1, "roadmap": 3}` gives 25% / 75%. |
+| `other_work.empty_days` | `true`: a day without active tickets is booked as other work. `false`: it reuses the previous day's tickets. |
+| `other_work.hours_per_day` | Hours of other work on every day, also on days with tickets. `0` switches it off. |
+| `other_work.notes` | Text for the Tick notes of other work. |
+| `outlook.count_tentative` | `false` leaves out meetings you never answered. |
+| `outlook.ignore_titles` | A meeting whose title contains one of these words is not counted. Case does not matter. |
+| `outlook.enabled` | `false` switches Outlook meetings off without removing the link. |
+| `calendars.holidays` | Name of the bank holiday calendar for your country. `null` switches it off. |
+| `calendars.leave` | Name of the calendar your vacation is entered in. `null` switches it off. |
+| `absent_days` | Extra days off that are in no calendar. Single dates or ranges with `..`. |
+| `task_map` | Your saved choices: Jira parent or ticket key → Tick task id. Remove a line to be asked again. |
+| `role_tasks` | Tick task ids for meetings, maintenance, roadmap and absence. Easier to change with `--reconfigure`. |
+
+The Tick task ids are listed by `python3 tickfill.py --check`.
+
+### Examples
+
+Book one hour of support every day, three quarters of it on maintenance:
+
+```json
+"other_work": {"split": {"maintenance": 3, "roadmap": 1}, "hours_per_day": 1}
+```
+
+Do not count the weekly social and anything called "hold":
+
+```json
+"outlook": {"ignore_titles": ["lunch", "focus time", "social", "hold"]}
+```
+
+Count tickets in testing as light work too:
+
+```json
+"status_weights": {"in progress": 1.0, "in review": 0.3, "in test": 0.1}
+```
 
 ## Limits
 
 - Leave is matched by your Jira display name among the invitees of all-day events in the leave calendar. Half days are ignored.
-- A day without any ticket activity reuses the previous day's tickets and is marked `*` in the preview.
+- A day without any ticket activity is marked `*` in the preview.

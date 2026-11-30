@@ -36,6 +36,8 @@ DEFAULTS = {
     "status_weights": {"in progress": 1.0, "in review": 0.3},
     "stale_after_working_days": 10,
     "absent_days": [],
+    "other_work": {"split": {"maintenance": 0.5, "roadmap": 0.5},
+                   "empty_days": True, "hours_per_day": 0, "notes": "Support, tickets, docs"},
     "outlook": {"configured": False, "enabled": False, "count_tentative": True,
                 "ignore_titles": ["lunch", "focus time"]},
     "calendars": {"configured": False, "space_key": None,
@@ -788,8 +790,20 @@ def split_hours(groups, hours):
     return [(task, h) for task, h in rows if h > 0]
 
 
+def other_rows(cfg, hours):
+    """Time that is neither tickets nor meetings, split over the tasks in other_work.split."""
+    other, roles = cfg["other_work"], cfg["role_tasks"]
+    groups = collections.defaultdict(float)
+    for name, share in other["split"].items():
+        if share > 0:
+            groups[roles[name] if name in roles else int(name)] += share
+    if not groups:
+        groups[roles["roadmap"]] = 1
+    return [(task, h, other["notes"]) for task, h in split_hours(groups, hours)]
+
+
 def build_plan(days, load, mapper, cfg, absent, outlook=None):
-    """Returns [(date, [(task_id, hours, notes)], carried)]."""
+    """Returns [(date, [(task_id, hours, notes)], other_only)]."""
     roles, per_day = cfg["role_tasks"], cfg["hours_per_day"]
     plan = []
     for day in days:
@@ -800,10 +814,14 @@ def build_plan(days, load, mapper, cfg, absent, outlook=None):
         rest = per_day - meeting_hours
         tickets = load.get(day)
         carried = not tickets
-        if carried:
+        if carried and not cfg["other_work"]["empty_days"]:
             earlier = [d for d in load if d < day and load[d]]
             tickets = load[max(earlier)] if earlier else {}
         rows = [(roles["meetings"], meeting_hours, meeting_notes)] if meeting_hours > 0 else []
+        other = rest if not tickets else min(rest, round(cfg["other_work"]["hours_per_day"] * 4) / 4)
+        if other > 0:
+            rows += other_rows(cfg, other)
+            rest -= other
         if rest > 0:
             if tickets:
                 groups, keys = collections.defaultdict(float), collections.defaultdict(list)
@@ -812,8 +830,6 @@ def build_plan(days, load, mapper, cfg, absent, outlook=None):
                     groups[task] += weight
                     keys[task].append(key)
                 rows += [(task, h, ", ".join(sorted(keys[task]))) for task, h in split_hours(groups, rest)]
-            else:
-                rows.append((roles["roadmap"], rest, ""))
         merged = collections.OrderedDict()
         for task, h, notes in rows:
             if task in merged:
@@ -833,12 +849,13 @@ def short(name, width=44):
 
 def print_plan(plan, names, skipped, mapper):
     totals, last_week = collections.Counter(), None
+    reused = "previous day's tickets reused" if not mapper.cfg["other_work"]["empty_days"] else "booked as other work"
     for day, rows, carried in plan:
         week = day.isocalendar()[:2]
         if last_week and week != last_week:
             print()
         last_week = week
-        flag = "  * no ticket activity, previous day's tickets reused" if carried else ""
+        flag = f"  * no ticket activity, {reused}" if carried else ""
         print(f"{day:%a %d %b %Y}  ({sum(h for _, h, _ in rows):.2f} h){flag}")
         for task, hours, notes in rows:
             totals[task] += hours
@@ -909,6 +926,9 @@ def main():
             print(f"  {role:<12} -> {names.get(task, task)}")
         for key, task in cfg["task_map"].items():
             print(f"  {key:<12} -> {names.get(task, task)}")
+        print("\nTick tasks (id, name)")
+        for task in sorted(tasks, key=lambda t: t["name"]):
+            print(f"  {task['id']:>10}  {task['name']}")
         return
 
     today = dt.date.today()
