@@ -38,7 +38,7 @@ DEFAULTS = {
     "absent_days": [],
     "other_work": {"split": {"maintenance": 0.5, "roadmap": 0.5},
                    "empty_days": True, "hours_per_day": 0, "notes": "Support, tickets, docs"},
-    "outlook": {"configured": False, "enabled": False, "count_tentative": True,
+    "outlook": {"configured": False, "enabled": False, "count_shown_as": ["busy", "tentative"],
                 "ignore_titles": ["lunch", "focus time"]},
     "calendars": {"configured": False, "space_key": None,
                   "holidays": None, "leave": None},
@@ -63,6 +63,8 @@ def load_config():
                 cfg[k].update(v)
             else:
                 cfg[k] = v
+    if cfg["outlook"].pop("count_tentative", True) is False:
+        cfg["outlook"]["count_shown_as"] = ["busy"]
     return cfg
 
 
@@ -426,6 +428,7 @@ def outlook_meetings(text, start, end, cfg):
     """-> (first day the feed covers, {date: [(local start, local end, title)]})"""
     o = cfg["outlook"]
     ignore = [x.lower() for x in o["ignore_titles"]]
+    counted = {x.upper().replace(" ", "") for x in o["count_shown_as"]}
     events = list(ics_events(text))
     moved = set()
     for e in events:
@@ -441,7 +444,7 @@ def outlook_meetings(text, start, end, cfg):
         title = (e["SUMMARY"][0][1] if e["SUMMARY"] else "").replace(chr(92), "").strip()
         busy = e["X-MICROSOFT-CDO-BUSYSTATUS"][0][1].upper() if e["X-MICROSOFT-CDO-BUSYSTATUS"] else "BUSY"
         low = title.lower()
-        if (all_day or busy in ("FREE", "OOF", "WORKINGELSEWHERE") or (busy == "TENTATIVE" and not o["count_tentative"])
+        if (all_day or busy not in counted
                 or (e["STATUS"] and e["STATUS"][0][1].upper() == "CANCELLED")
                 or low.startswith(("canceled", "cancelled")) or any(x in low for x in ignore)):
             continue
@@ -470,7 +473,7 @@ def outlook_meetings(text, start, end, cfg):
     return first, by_day
 
 
-def outlook_day(meetings, per_day):
+def outlook_day(meetings):
     """Merge overlapping meetings -> (hours rounded to quarters, notes)."""
     total, busy_until, titles = dt.timedelta(0), None, []
     for begin, finish, title in sorted(meetings):
@@ -482,7 +485,7 @@ def outlook_day(meetings, per_day):
         elif finish > busy_until:
             total += finish - busy_until
             busy_until = finish
-    hours = min(round(total.total_seconds() / 900) / 4, per_day)
+    hours = round(total.total_seconds() / 900) / 4
     notes = ", ".join(titles)
     return hours, notes if len(notes) <= 240 else notes[:239] + "…"
 
@@ -810,8 +813,8 @@ def build_plan(days, load, mapper, cfg, absent, outlook=None):
         if day in absent:
             plan.append((day, [(roles["absence"], per_day, absent[day])], False))
             continue
-        meeting_hours, meeting_notes = outlook_day(outlook[1].get(day, []) if outlook else [], per_day)
-        rest = per_day - meeting_hours
+        meeting_hours, meeting_notes = outlook_day(outlook[1].get(day, []) if outlook else [])
+        rest = max(0, per_day - meeting_hours)
         tickets = load.get(day)
         carried = not tickets
         if carried and not cfg["other_work"]["empty_days"]:

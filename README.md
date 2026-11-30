@@ -18,7 +18,7 @@ For every working day that has 0 hours in Tick:
 - **Other work** (support, writing tickets, docs): a day without any active ticket is split over the tasks in `other_work.split`, by default half maintenance and half roadmap. You can also reserve a fixed number of hours for it every day.
 - **Bank holidays and your leave** are read from the Confluence team calendars and booked as 8 h on the absence task.
 
-Each day adds up to exactly 8 hours, in quarter hours. Days that already have time in Tick are never touched.
+Each day adds up to exactly 8 hours, in quarter hours. The one exception is a day with more than 8 hours of meetings: it is booked with the real meeting hours and nothing else. Days that already have time in Tick are never touched.
 
 ## Setup
 
@@ -56,9 +56,9 @@ Anyone who has the link can read your calendar, so the script keeps it in the Ke
 
 What counts as a meeting:
 
-- Timed events shown as Busy or Tentative. Tentative is included because invitations you never answered (often the daily standup) are stored that way; set `outlook.count_tentative` to `false` to leave them out.
+- Timed events shown as Busy or Tentative. Tentative is included because invitations you never answered (often the daily standup) are stored that way. Set `outlook.count_shown_as` to `["busy"]` to leave them out.
 - Not counted: all-day events, events shown as Free or Out of office, cancelled ones, and titles containing a word from `outlook.ignore_titles` (default `lunch`, `focus time`).
-- Overlapping meetings are counted once. The day's total is rounded to a quarter hour.
+- Overlapping meetings are counted once. The day's total is rounded to a quarter hour. It is not capped: 9 hours of meetings are booked as 9 hours.
 
 ## Use
 
@@ -94,6 +94,8 @@ A few rules for editing:
 
 ### Settings you are likely to change
 
+The example below shows the default values, except `calendars`, `absent_days` and `task_map`, which are filled in as samples.
+
 ```json
 {
   "hours_per_day": 8,
@@ -105,30 +107,30 @@ A few rules for editing:
     "hours_per_day": 0,
     "notes": "Support, tickets, docs"
   },
-  "outlook": {"count_tentative": true, "ignore_titles": ["lunch", "focus time"]},
+  "outlook": {"count_shown_as": ["busy", "tentative"], "ignore_titles": ["lunch", "focus time"]},
   "calendars": {"holidays": "Bank Holidays Spain", "leave": "Team leave"},
   "absent_days": ["2026-12-24", "2026-12-28..2026-12-30"],
   "task_map": {"EPIC-12": 12345678}
 }
 ```
 
-| Key | What it does |
-|---|---|
-| `hours_per_day` | Hours every day adds up to. |
-| `status_weights` | Which Jira statuses count as work, and how much. `"in review": 0.3` means a ticket in review gets 30% of the share of one in progress. Status names in lower case. |
-| `stale_after_working_days` | A ticket left In Progress stops counting after this many working days. |
-| `other_work.split` | Where time that is neither tickets nor meetings goes, as shares. A key is `meetings`, `maintenance`, `roadmap` or a Tick task id. The shares do not have to add up to 1; `{"maintenance": 1, "roadmap": 3}` gives 25% / 75%. |
-| `other_work.empty_days` | `true`: a day without active tickets is booked as other work. `false`: it reuses the previous day's tickets. |
-| `other_work.hours_per_day` | Hours of other work on every day, also on days with tickets. `0` switches it off. |
-| `other_work.notes` | Text for the Tick notes of other work. |
-| `outlook.count_tentative` | `false` leaves out meetings you never answered. |
-| `outlook.ignore_titles` | A meeting whose title contains one of these words is not counted. Case does not matter. |
-| `outlook.enabled` | `false` switches Outlook meetings off without removing the link. |
-| `calendars.holidays` | Name of the bank holiday calendar for your country. `null` switches it off. |
-| `calendars.leave` | Name of the calendar your vacation is entered in. `null` switches it off. |
-| `absent_days` | Extra days off that are in no calendar. Single dates or ranges with `..`. |
-| `task_map` | Your saved choices: Jira parent or ticket key → Tick task id. Remove a line to be asked again. |
-| `role_tasks` | Tick task ids for meetings, maintenance, roadmap and absence. Easier to change with `--reconfigure`. |
+| Key | Default | What it does |
+|---|---|---|
+| `hours_per_day` | `8` | Hours every day adds up to. A day with more meeting hours than this keeps the meeting hours. |
+| `status_weights` | `{"in progress": 1.0, "in review": 0.3}` | Which Jira statuses count as work, and how much. `"in review": 0.3` means a ticket in review gets 30% of the share of one in progress. Status names in lower case. |
+| `stale_after_working_days` | `10` | A ticket left In Progress stops counting after this many working days. |
+| `other_work.split` | `{"maintenance": 0.5, "roadmap": 0.5}` | Where time that is neither tickets nor meetings goes, as shares. A key is `meetings`, `maintenance`, `roadmap` or a Tick task id. The shares do not have to add up to 1; `{"maintenance": 1, "roadmap": 3}` gives 25% / 75%. |
+| `other_work.empty_days` | `true` | `true`: a day without active tickets is booked as other work. `false`: it reuses the previous day's tickets. |
+| `other_work.hours_per_day` | `0` | Hours of other work on every day, also on days with tickets. `0` switches it off. |
+| `other_work.notes` | `"Support, tickets, docs"` | Text for the Tick notes of other work. |
+| `outlook.count_shown_as` | `["busy", "tentative"]` | Which "Show as" values in Outlook count as a meeting. Use `["busy"]` to leave out invitations you never answered. Other values are `free`, `oof` (out of office) and `workingelsewhere`. |
+| `outlook.ignore_titles` | `["lunch", "focus time"]` | A meeting whose title contains one of these words is not counted. Case does not matter. |
+| `outlook.enabled` | set by setup | `false` switches Outlook meetings off without removing the link. |
+| `calendars.holidays` | set by setup | Name of the bank holiday calendar for your country. `null` switches it off. |
+| `calendars.leave` | set by setup | Name of the calendar your vacation is entered in. `null` switches it off. |
+| `absent_days` | `[]` | Extra days off that are in no calendar. Single dates or ranges with `..`. |
+| `task_map` | `{}` | Your saved choices: Jira parent or ticket key → Tick task id. Remove a line to be asked again. |
+| `role_tasks` | set by setup | Tick task ids for meetings, maintenance, roadmap and absence. Easier to change with `--reconfigure`. |
 
 The Tick task ids are listed by `python3 tickfill.py --check`.
 
