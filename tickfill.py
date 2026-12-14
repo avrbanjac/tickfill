@@ -90,6 +90,7 @@ def get_secret(service, account, env):
 
 
 def store_secret(service, account, label):
+    step.break_line()
     print(f"\n{label}")
     while True:
         value = getpass.getpass("Paste it here (hidden), then Enter: ").strip()
@@ -107,8 +108,54 @@ def interactive():
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
+def count_of(n, word):
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+class step:
+    """Progress on stderr: 'text… ' when the block starts, the result when it ends."""
+    open_line = False
+
+    def __init__(self, text):
+        self.text, self.result, self.live = text, "done", sys.stderr.isatty()
+
+    def __enter__(self):
+        sys.stdout.flush()
+        sys.stderr.write(f"{self.text}… ")
+        sys.stderr.flush()
+        step.open_line = True
+        return self
+
+    def update(self, note):
+        if self.live and step.open_line:
+            sys.stderr.write(f"\r\033[K{self.text}… {note}")
+            sys.stderr.flush()
+
+    def __exit__(self, failed, *_):
+        if failed:
+            step.break_line()
+            return
+        if not step.open_line:
+            sys.stderr.write(f"{self.text}… {self.result}\n")
+        elif self.live:
+            sys.stderr.write(f"\r\033[K{self.text}… {self.result}\n")
+        else:
+            sys.stderr.write(f"{self.result}\n")
+        sys.stderr.flush()
+        step.open_line = False
+
+    @staticmethod
+    def break_line():
+        """Call before printing anything else while a step may be running."""
+        if step.open_line:
+            sys.stderr.write("\n")
+            sys.stderr.flush()
+            step.open_line = False
+
+
 def ask(prompt, default=None):
     suffix = f" [{default}]" if default else ""
+    step.break_line()
     while True:
         ans = input(f"{prompt}{suffix}: ").strip()
         if ans or default:
@@ -118,6 +165,7 @@ def ask(prompt, default=None):
 def pick(title, items, default=None):
     """items: list of (value, label). Returns the chosen value."""
     shown = items
+    step.break_line()
     color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
     bold, green, dim, reset = ("\033[1m", "\033[1;32m", "\033[2m", "\033[0m") if color else ("", "", "", "")
     current = next((label for value, label in items if value == default), None) if default is not None else None
@@ -244,7 +292,7 @@ class Jira:
                 return out
             start += len(r["values"])
 
-    def search(self, jql):
+    def search(self, jql, progress=lambda note: None):
         issues, token = [], None
         while True:
             body = {"jql": jql, "fields": self.FIELDS, "expand": "changelog", "maxResults": 50}
@@ -252,13 +300,14 @@ class Jira:
                 body["nextPageToken"] = token
             r = http("POST", self.base + "/rest/api/3/search/jql", self.headers, body=body)
             issues += r.get("issues", [])
+            progress(f"{len(issues)} tickets")
             token = r.get("nextPageToken")
             if not token:
                 break
-        for i in issues:
-            cl = i.get("changelog") or {}
-            if cl.get("total", 0) > len(cl.get("histories", [])):
-                i["changelog"] = {"histories": self.changelog(i["key"])}
+        long = [i for i in issues if (i.get("changelog") or {}).get("total", 0) > len(i["changelog"].get("histories", []))]
+        for n, i in enumerate(long, 1):
+            progress(f"{len(issues)} tickets, full history of {i['key']} ({n}/{len(long)})")
+            i["changelog"] = {"histories": self.changelog(i["key"])}
         return issues
 
 
@@ -555,6 +604,7 @@ def jira_login(cfg):
         jira_token_saved(cfg)
     left = j["token_valid_days"] - (dt.date.today() - dt.date.fromisoformat(j["token_saved"])).days
     if left <= 5:
+        step.break_line()
         print(f"Note: the Jira API token expires in about {max(left, 0)} days; "
               f"when it does, this script opens the token page and asks for a new one.\n")
     return me
@@ -918,9 +968,13 @@ def main():
             print(f"deleted {e['id']}  {e['date']}  {e['hours']}h")
         return
 
-    tasks = tick.tasks(cfg["tick"]["project_id"])
+    with step("Reading Tick tasks") as s:
+        tasks = tick.tasks(cfg["tick"]["project_id"])
+        s.result = count_of(len(tasks), "task")
     names = {t["id"]: t["name"] for t in tasks}
-    me = jira_login(cfg)
+    with step("Checking Jira login") as s:
+        me = jira_login(cfg)
+        s.result = me["displayName"]
     jira = Jira(cfg)
 
     if args.check:
@@ -939,8 +993,10 @@ def main():
     end = dt.date.fromisoformat(args.end) if args.end else today
     lookback = dt.date.fromisoformat(args.start) if args.start else end - DAY * 180
     booked = collections.Counter()
-    for e in tick.entries(lookback, end, cfg["tick"]["user_id"]):
-        booked[dt.date.fromisoformat(e["date"])] += float(e["hours"])
+    with step("Reading your Tick entries") as s:
+        for e in tick.entries(lookback, end, cfg["tick"]["user_id"]):
+            booked[dt.date.fromisoformat(e["date"])] += float(e["hours"])
+        s.result = f"last filled day {max(booked):%a %d %b}" if booked else "none"
     if args.start:
         start = dt.date.fromisoformat(args.start)
     else:
@@ -949,25 +1005,38 @@ def main():
             raise SystemExit("No Tick entries in the last 180 days; pass --from YYYY-MM-DD.")
         start = max(filled) + DAY
 
-    absent = {} if args.no_calendar else calendar_absences(cfg, jira, start, end)
+    absent = {}
+    if not args.no_calendar and cfg["calendars"].get("space_key"):
+        with step("Reading holidays and leave") as s:
+            absent = calendar_absences(cfg, jira, start, end)
+            s.result = count_of(len(absent), "day") + " off"
     absent.update({d: "" for d in parse_days(args.absent) | parse_days(",".join(cfg["absent_days"]))})
     weekdays = [start + DAY * n for n in range((end - start).days + 1) if (start + DAY * n).weekday() < 5]
     days = [d for d in weekdays if booked[d] == 0]
     skipped = {d: booked[d] for d in weekdays if booked[d] > 0}
     if not days:
-        print(f"Nothing to fill between {start} and {end}.")
+        print(f"Nothing to fill: no empty working day between {start} and {end}." if start <= end
+              else f"Nothing to fill: Tick already has time up to {start - DAY:%a %d %b}.")
         return
 
     history_from = start - DAY * 30
-    issues = jira.search(f'assignee was "{cfg["jira"]["account_id"]}" AND updated >= "{history_from}" '
-                         f"ORDER BY updated DESC")
+    with step("Reading Jira tickets") as s:
+        issues = jira.search(f'assignee was "{cfg["jira"]["account_id"]}" AND updated >= "{history_from}" '
+                             f"ORDER BY updated DESC", progress=s.update)
+        s.result = count_of(len(issues), "ticket")
     load = daily_load(issues, cfg, history_from, end, dt.datetime.now())
+    outlook = None
+    if cfg["outlook"]["enabled"]:
+        with step("Reading Outlook calendar") as s:
+            outlook = fetch_outlook(cfg, start, end)
+            s.result = count_of(sum(len(v) for v in outlook[1].values()), "meeting")
     mapper = Mapper(cfg, tasks, issues, jira, may_ask=interactive() and not args.no_ask, remap=args.remap)
-    plan = build_plan(days, load, mapper, cfg, absent, fetch_outlook(cfg, start, end))
+    with step("Planning " + count_of(len(days), "day")):
+        plan = build_plan(days, load, mapper, cfg, absent, outlook)
     if mapper.changed:
         save_config(cfg)
 
-    print(f"Tick project {cfg['tick']['project_name']}, tickets of {cfg['jira']['display_name']}, "
+    print(f"\nTick project {cfg['tick']['project_name']}, tickets of {cfg['jira']['display_name']}, "
           f"{len(issues)} tickets read\n")
     print_plan(plan, names, skipped, mapper)
     if not cfg["outlook"]["enabled"]:
@@ -984,13 +1053,14 @@ def main():
             raise SystemExit("Nothing written.")
     log_path = os.path.join(CONFIG_DIR, f"applied-{dt.datetime.now():%Y%m%d-%H%M%S}.json")
     created = []
+    print(f"\nCreating {count} entries in Tickspot")
     try:
         for day, rows, _ in plan:
             for task, hours, notes in rows:
                 e = tick.create_entry(day, hours, notes, task)
                 created.append({"id": e["id"], "date": day.isoformat(), "hours": hours, "task_id": task})
                 time.sleep(0.15)
-            print(f"{day:%a %d %b}  done")
+            print(f"{day:%a %d %b}  {len(rows)} entries created  ({len(created)} of {count})")
     finally:
         if created:
             with open(log_path, "w") as f:
